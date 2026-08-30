@@ -1,6 +1,6 @@
 import random
 import tkinter as tk
-from agent import SearchAgent  #  Connected to SearchAgent
+from agent import SearchAgent
 
 
 class VisualGridHuntGame:
@@ -50,7 +50,7 @@ class VisualGridHuntGame:
         self.collision = False
 
     def get_percept(self) -> dict:
-        """Step 1.1: Exposing global state dictionary for search planning algorithms."""
+        """Exposing global state dictionary for search planning algorithms."""
         ax, ay = self.agent_pos
         ahead_pos = (ax, ay + 1)
         return {
@@ -58,11 +58,11 @@ class VisualGridHuntGame:
             'food_here': tuple(self.agent_pos) in self.food_positions,
             'smells_toxin': tuple(self.agent_pos) in self.toxic_traps,
             
-            # --- WEEK 03 KEYS ---
             'agent_pos': list(self.agent_pos),
             'grid_size': (self.width, self.height),
             'walls': list(self.walls),
-            'all_food': list(self.food_positions)
+            'all_food': list(self.food_positions),
+            'remaining_food': list(self.food_positions)
         }
 
     def execute_action(self, action: str):
@@ -119,8 +119,8 @@ class GridGameGUI:
         self.env = VisualGridHuntGame(width=width, height=height, num_food=num_food, num_opponents=num_opponents,
                                       custom_walls=walls)
 
-        # Instantiate the SearchAgent (change 'BFS' to 'DFS' or 'UCS' to test different algorithms)
-        self.agent = SearchAgent(active_algo='BFS')
+        # Step 1.3: Injected SearchAgent with 'AStar' active algorithm
+        self.agent = SearchAgent(active_algo='AStar')
 
         max_canvas_dim = 400
         self.cell_size = max(20, min(max_canvas_dim // self.env.width, max_canvas_dim // self.env.height))

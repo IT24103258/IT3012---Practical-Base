@@ -1,4 +1,5 @@
 import heapq
+import math
 import random
 from collections import deque
 
@@ -71,16 +72,25 @@ class ModelBasedAgent:
 
 class SearchAgent:
     """
-    Practical 03 - Goal-Based Planning Agent
-    Uses BFS, DFS, or UCS graph search algorithms to plan paths to food.
+    Practical 03 & 04 - Goal-Based Planning Agent
+    Uses BFS, DFS, UCS, or A* search algorithms to plan paths to food.
     """
 
-    def __init__(self, active_algo='BFS'):
+    def __init__(self, active_algo='AStar'):
         self.plan = []
-        self.active_algo = active_algo  # Can be set to 'BFS', 'DFS', or 'UCS'
+        self.active_algo = active_algo  # Options: 'BFS', 'DFS', 'UCS', 'AStar'
+
+    # --- Step 1.1: Heuristic Functions ---
+    def manhattan_distance(self, pos, goal):
+        """Calculates Manhattan distance h(n) = |x1 - x2| + |y1 - y2|"""
+        return abs(pos[0] - goal[0]) + abs(pos[1] - goal[1])
+
+    def euclidean_distance(self, pos, goal):
+        """Calculates Euclidean distance h(n) = sqrt((x1 - x2)^2 + (y1 - y2)^2)"""
+        return math.sqrt((pos[0] - goal[0]) ** 2 + (pos[1] - goal[1]) ** 2)
 
     def get_neighbors(self, pos, grid_size, walls):
-        """Generates valid adjacent coordinate moves from the current position."""
+        """Generates valid adjacent coordinate moves from current position."""
         x, y = pos
         w, h = grid_size
         neighbors = []
@@ -149,15 +159,56 @@ class SearchAgent:
                     heapq.heappush(frontier, (new_cost, counter, next_pos, path + [action]))
         return ['Stay']
 
+    # --- Step 1.2: A* Search Implementation ---
+    def astar_search(self, start_pos, goal_pos, walls, grid_size, heuristic_type='manhattan'):
+        """A* Search combining path cost g(n) and heuristic cost h(n)."""
+        if heuristic_type == 'manhattan':
+            h_func = self.manhattan_distance
+        else:
+            h_func = self.euclidean_distance
+
+        frontier = []
+        reached_states = set()
+
+        g_cost = 0
+        h_cost = h_func(start_pos, goal_pos)
+        f_cost = g_cost + h_cost
+
+        # Tuple format: (f_cost, g_cost, current_pos, path_taken)
+        heapq.heappush(frontier, (f_cost, g_cost, start_pos, []))
+
+        while frontier:
+            f_cost, g_cost, current_pos, path_taken = heapq.heappop(frontier)
+
+            if current_pos == goal_pos:
+                return path_taken
+
+            if current_pos in reached_states:
+                continue
+
+            reached_states.add(current_pos)
+
+            for action, next_pos in self.get_neighbors(current_pos, grid_size, walls):
+                if next_pos not in reached_states:
+                    g_new = g_cost + 1
+                    h_new = h_func(next_pos, goal_pos)
+                    f_new = g_new + h_new
+
+                    heapq.heappush(frontier, (f_new, g_new, next_pos, path_taken + [action]))
+
+        return ['Stay']
+
+    # --- Step 1.3: Integration into Perception & Action Loop ---
     def sense_and_act(self, percept: dict) -> str:
-        # Step 1.3: Form a complete plan if current plan is empty and food remains
-        if not self.plan and percept.get('all_food'):
+        food_list = percept.get('all_food') or percept.get('remaining_food')
+
+        if not self.plan and food_list:
             start = tuple(percept['agent_pos'])
             grid_size = percept['grid_size']
             walls = set(tuple(w) for w in percept['walls'])
-            
-            # Select the nearest food pellet based on Manhattan distance
-            all_food = [tuple(f) for f in percept['all_food']]
+
+            # Select nearest food pellet based on Manhattan distance
+            all_food = [tuple(f) for f in food_list]
             goal = min(all_food, key=lambda f: abs(f[0] - start[0]) + abs(f[1] - start[1]))
 
             if self.active_algo == 'BFS':
@@ -166,9 +217,19 @@ class SearchAgent:
                 self.plan = self.dfs_search(start, goal, grid_size, walls)
             elif self.active_algo == 'UCS':
                 self.plan = self.ucs_search(start, goal, grid_size, walls)
+            elif self.active_algo == 'AStar':
+                self.plan = self.astar_search(start, goal, walls, grid_size, heuristic_type='manhattan')
 
-        # Step 1.3: Return the first action from the plan
         if self.plan:
             return self.plan.pop(0)
 
         return 'Stay'
+
+
+if __name__ == "__main__":
+    # Step 1.1 Testing Checkpoint
+    agent = SearchAgent()
+    start = (0, 0)
+    goal = (3, 4)
+    print("Manhattan Distance Check (Expected 7):", agent.manhattan_distance(start, goal))
+    print("Euclidean Distance Check (Expected 5.0):", agent.euclidean_distance(start, goal))
