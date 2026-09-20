@@ -3,6 +3,8 @@ import math
 import random
 from collections import deque
 
+from logic_engine import KnowledgeBase
+
 
 class GreedyGridAgent:
     """A simple agent that tries to move around systematically to clear the grid."""
@@ -72,25 +74,22 @@ class ModelBasedAgent:
 
 class SearchAgent:
     """
-    Practical 03 & 04 - Goal-Based Planning Agent
-    Uses BFS, DFS, UCS, or A* search algorithms to plan paths to food.
+    Practical 03 - Goal-Based Planning Agent
+    Uses BFS, DFS, or UCS graph search algorithms to plan paths to food.
     """
 
-    def __init__(self, active_algo='AStar'):
+    def __init__(self, active_algo='BFS'):
         self.plan = []
-        self.active_algo = active_algo  # Options: 'BFS', 'DFS', 'UCS', 'AStar'
+        self.active_algo = active_algo  # Can be set to 'BFS', 'DFS', or 'UCS'
 
-    # --- Step 1.1: Heuristic Functions ---
-    def manhattan_distance(self, pos, goal):
-        """Calculates Manhattan distance h(n) = |x1 - x2| + |y1 - y2|"""
-        return abs(pos[0] - goal[0]) + abs(pos[1] - goal[1])
-
-    def euclidean_distance(self, pos, goal):
-        """Calculates Euclidean distance h(n) = sqrt((x1 - x2)^2 + (y1 - y2)^2)"""
-        return math.sqrt((pos[0] - goal[0]) ** 2 + (pos[1] - goal[1]) ** 2)
+        # Lab 05 - Step 3.1: Knowledge Base and safety rules
+        self.kb = KnowledgeBase()
+        self.kb.tell_rule(['TargetVisible', 'HasDust'], 'SafeToEngage')
+        self.kb.tell_rule(['SafeToEngage', 'BloodseekerMissing'], 'Retreat')
+        self.percept = {}  # latest percept, used to build per-tile facts
 
     def get_neighbors(self, pos, grid_size, walls):
-        """Generates valid adjacent coordinate moves from current position."""
+        """Generates valid adjacent coordinate moves from the current position."""
         x, y = pos
         w, h = grid_size
         neighbors = []
@@ -106,6 +105,33 @@ class SearchAgent:
             neighbors.append(('Right', (x + 1, y)))
 
         return neighbors
+
+    def tile_percepts(self, tile):
+        """Lab 05: converts raw game data for ONE tile into KB fact strings."""
+        facts = []
+        opponents = self.percept.get('opponents', [])
+        # TargetVisible: an enemy is within vision range (2 tiles) of this tile
+        if any(abs(o[0] - tile[0]) + abs(o[1] - tile[1]) <= 2 for o in opponents):
+            facts.append('TargetVisible')
+        # HasDust: this tile is a toxic trap
+        if tile in self.percept.get('toxic_traps', []):
+            facts.append('HasDust')
+        # BloodseekerMissing: no food reward on this tile
+        if tile not in [tuple(f) for f in self.percept.get('all_food', [])]:
+            facts.append('BloodseekerMissing')
+        return facts
+
+    def manhattan_distance(self, pos, goal):
+        """h(n) = |x1 - x2| + |y1 - y2|"""
+        x1, y1 = pos
+        x2, y2 = goal
+        return abs(x1 - x2) + abs(y1 - y2)
+
+    def euclidean_distance(self, pos, goal):
+        """h(n) = sqrt((x1 - x2)^2 + (y1 - y2)^2)"""
+        x1, y1 = pos
+        x2, y2 = goal
+        return math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2)
 
     def bfs_search(self, start, goal, grid_size, walls):
         """Breadth-First Search using a FIFO Queue (deque.popleft)."""
@@ -159,56 +185,56 @@ class SearchAgent:
                     heapq.heappush(frontier, (new_cost, counter, next_pos, path + [action]))
         return ['Stay']
 
-    # --- Step 1.2: A* Search Implementation ---
     def astar_search(self, start_pos, goal_pos, walls, grid_size, heuristic_type='manhattan'):
-        """A* Search combining path cost g(n) and heuristic cost h(n)."""
-        if heuristic_type == 'manhattan':
-            h_func = self.manhattan_distance
-        else:
-            h_func = self.euclidean_distance
+        """A* Search using f(n) = g(n) + h(n)."""
+        heuristic_fn = self.manhattan_distance if heuristic_type == 'manhattan' else self.euclidean_distance
 
         frontier = []
+        counter = 0
+        g_start = 0
+        h_start = heuristic_fn(start_pos, goal_pos)
+        f_start = g_start + h_start
+        heapq.heappush(frontier, (f_start, g_start, counter, start_pos, []))
         reached_states = set()
 
-        g_cost = 0
-        h_cost = h_func(start_pos, goal_pos)
-        f_cost = g_cost + h_cost
-
-        # Tuple format: (f_cost, g_cost, current_pos, path_taken)
-        heapq.heappush(frontier, (f_cost, g_cost, start_pos, []))
-
         while frontier:
-            f_cost, g_cost, current_pos, path_taken = heapq.heappop(frontier)
+            f_cost, g_cost, _, current_pos, path_taken = heapq.heappop(frontier)
 
             if current_pos == goal_pos:
                 return path_taken
 
             if current_pos in reached_states:
                 continue
-
             reached_states.add(current_pos)
 
             for action, next_pos in self.get_neighbors(current_pos, grid_size, walls):
                 if next_pos not in reached_states:
-                    g_new = g_cost + 1
-                    h_new = h_func(next_pos, goal_pos)
-                    f_new = g_new + h_new
+                    # Lab 05 - Step 3.2: feasibility check via Knowledge Base
+                    self.kb.clear_facts()
+                    for fact in self.tile_percepts(next_pos):
+                        self.kb.tell_fact(fact)
+                    self.kb.forward_chain()
+                    if 'Retreat' in self.kb.facts:
+                        continue  # Infeasible: skip even though physically reachable
 
-                    heapq.heappush(frontier, (f_new, g_new, next_pos, path_taken + [action]))
+                    g_new = g_cost + 1
+                    h_new = heuristic_fn(next_pos, goal_pos)
+                    f_new = g_new + h_new
+                    counter += 1
+                    heapq.heappush(frontier, (f_new, g_new, counter, next_pos, path_taken + [action]))
 
         return ['Stay']
 
-    # --- Step 1.3: Integration into Perception & Action Loop ---
     def sense_and_act(self, percept: dict) -> str:
-        food_list = percept.get('all_food') or percept.get('remaining_food')
-
-        if not self.plan and food_list:
+        # Step 1.3: Form a complete plan if current plan is empty and food remains
+        if not self.plan and percept.get('all_food'):
+            self.percept = percept
             start = tuple(percept['agent_pos'])
             grid_size = percept['grid_size']
             walls = set(tuple(w) for w in percept['walls'])
-
-            # Select nearest food pellet based on Manhattan distance
-            all_food = [tuple(f) for f in food_list]
+            
+            # Select the nearest food pellet based on Manhattan distance
+            all_food = [tuple(f) for f in percept['all_food']]
             goal = min(all_food, key=lambda f: abs(f[0] - start[0]) + abs(f[1] - start[1]))
 
             if self.active_algo == 'BFS':
@@ -220,16 +246,13 @@ class SearchAgent:
             elif self.active_algo == 'AStar':
                 self.plan = self.astar_search(start, goal, walls, grid_size, heuristic_type='manhattan')
 
+        # Step 1.3: Return the first action from the plan
         if self.plan:
             return self.plan.pop(0)
 
         return 'Stay'
 
-
-if __name__ == "__main__":
-    # Step 1.1 Testing Checkpoint
-    agent = SearchAgent()
-    start = (0, 0)
-    goal = (3, 4)
-    print("Manhattan Distance Check (Expected 7):", agent.manhattan_distance(start, goal))
-    print("Euclidean Distance Check (Expected 5.0):", agent.euclidean_distance(start, goal))
+#if __name__ == "__main__":
+    #a = SearchAgent()
+    #print(a.manhattan_distance((0, 0), (3, 4)))  # expect 7
+    #print(a.euclidean_distance((0, 0), (3, 4)))  # expect 5.0
